@@ -104,6 +104,15 @@ Fetch script: `scripts/fetch_deps.sh` (defaults to `ghproxy.net`; override with
 
 ## Tools and acknowledgements
 
+### Downstream projects
+
+- [KuriyamaMirai08/kShimC4sheng-3OS](https://github.com/KuriyamaMirai08/kShimC4sheng-3OS):
+  downstream 3-OS variant for sheng. The KSHMLZ41 initrd container and the
+  Atlas wallpaper implementation were ported back from it.
+- Thanks as well to the maintainers of the other forks and device ports.
+
+### Tools
+
 - [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw) 20261020.
 - [bkerler/edl](https://github.com/bkerler/edl): used by the EDL backup script.
 - Thanks to kShimC, armadaos-freedom, Project-Aloha/DuoWoA, ianchb, code002-2,

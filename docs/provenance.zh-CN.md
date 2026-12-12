@@ -95,6 +95,15 @@ sheng 适配补丁清单见 `patches/README.zh-CN.md` 与 `vendor/README.md`。
 
 ## 工具与致谢
 
+### 下游项目
+
+- [KuriyamaMirai08/kShimC4sheng-3OS](https://github.com/KuriyamaMirai08/kShimC4sheng-3OS)：
+  基于本仓库的 sheng 三系统下游分支；KSHMLZ41 initrd 容器与 Atlas 壁纸实现
+  由它回合而来。
+- 也感谢其它 fork 与设备移植分支的维护者。
+
+### 工具
+
 - [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw) 20261020。
 - [bkerler/edl](https://github.com/bkerler/edl)：EDL 备份脚本使用。
 - 感谢 kShimC、armadaos-freedom、Project-Aloha/DuoWoA、ianchb、code002-2、
