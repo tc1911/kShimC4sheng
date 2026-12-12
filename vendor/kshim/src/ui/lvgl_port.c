@@ -10,6 +10,9 @@
 #include <backdrop.h>
 #include <lvgl.h>
 #include <ui_font.h>
+#if defined(CONFIG_KSHIM_UI_ATLAS) && CONFIG_KSHIM_UI_ATLAS
+#include <atlas_wallpaper.h>
+#endif
 
 #include "menu_style.h"
 #include "menu_style_render.h"
@@ -54,6 +57,12 @@ static const lv_font_t *mStatusFont;
 static const lv_font_t *mInfoFont;
 static lv_image_dsc_t mBackdropImages[2];
 static kshim_backdrop_layout_t mBackdropLayout;
+#if defined(CONFIG_KSHIM_UI_ATLAS) && CONFIG_KSHIM_UI_ATLAS
+static const void *mWallpaperData;
+static size_t mWallpaperSize;
+static lv_image_dsc_t mWallpaperImage;
+static uint8_t mWallpaperReady;
+#endif
 static QcomKeys *mKeys;
 static kshim_framebuffer_t *mFramebuffer;
 static lv_indev_t *mKeyInput;
@@ -461,6 +470,10 @@ static void KshimPlaceScratch(void)
   size_t Left = mScratchSize;
   mBackdropTextures[0] = mBackdropTextures[1] = NULL;
   mFontData = NULL;
+#if defined(CONFIG_KSHIM_UI_ATLAS) && CONFIG_KSHIM_UI_ATLAS
+  mWallpaperReady = 0U;
+  mWallpaperImage = (lv_image_dsc_t){0};
+#endif
   if (Cursor == NULL || ((uintptr_t)Cursor & 63U) != 0U) return;
   if (mMenuStyle.AnimatedBackdrop != 0U && Left >= 2U * Texture) {
     mBackdropTextures[0] = (uint32_t *)(void *)Cursor;
@@ -468,7 +481,21 @@ static void KshimPlaceScratch(void)
     Cursor += 2U * Texture;
     Left -= 2U * Texture;
   }
-  (void)kshim_ui_font_inflate(Cursor, Left, &mFontData);
+  if (kshim_ui_font_inflate(Cursor, Left, &mFontData) == 0 && mFontData != NULL) {
+    size_t FontSpan = (kshim_ui_font_size() + 63U) & ~(size_t)63U;
+    if (Left >= FontSpan) {
+      Cursor += FontSpan;
+      Left -= FontSpan;
+    } else {
+      Left = 0U;
+    }
+  }
+#if defined(CONFIG_KSHIM_UI_ATLAS) && CONFIG_KSHIM_UI_ATLAS
+  if (mWallpaperData != NULL && mWallpaperSize != 0U && Left != 0U &&
+      kshim_atlas_wallpaper_decode(mWallpaperData, mWallpaperSize, Cursor, Left,
+                                   &mWallpaperImage) == 0)
+    mWallpaperReady = 1U;
+#endif
 }
 
 static int KshimRenderInitialBackground(void)
@@ -1099,6 +1126,18 @@ void kshim_lvgl_set_scratch(void *Base, size_t Size)
   mScratchSize = Base != NULL ? Size : 0U;
 }
 
+void kshim_lvgl_set_wallpaper(const void *Data, size_t Size)
+{
+#if defined(CONFIG_KSHIM_UI_ATLAS) && CONFIG_KSHIM_UI_ATLAS
+  if (mContext != NULL) return;
+  mWallpaperData = Data;
+  mWallpaperSize = Data != NULL ? Size : 0U;
+#else
+  (void)Data;
+  (void)Size;
+#endif
+}
+
 int kshim_lvgl_has_cjk_font(const kshim_lvgl_t *Context)
 {
   return kshim_lvgl_ready(Context) && mFonts[1] != NULL;
@@ -1119,6 +1158,12 @@ void kshim_lvgl_deinit(kshim_lvgl_t *Context)
   KshimForgetFonts();
   mBackdropTextures[0] = mBackdropTextures[1] = NULL;
   mFontData = NULL;
+#if defined(CONFIG_KSHIM_UI_ATLAS) && CONFIG_KSHIM_UI_ATLAS
+  mWallpaperData = NULL;
+  mWallpaperSize = 0U;
+  mWallpaperReady = 0U;
+  mWallpaperImage = (lv_image_dsc_t){0};
+#endif
   *Context = (kshim_lvgl_t){0};
   mKeys = NULL;
   mFramebuffer = NULL;

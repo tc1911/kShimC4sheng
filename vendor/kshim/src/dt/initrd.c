@@ -4,6 +4,12 @@
 #include <limits.h>
 #include <string.h>
 
+#ifdef CONFIG_KSHIM_INITRD_LZ4
+#include <kshim_mmu.h>
+
+#include <lz4.h>
+#endif
+
 #define INITRD_IMAGE_MAGIC   0x644d5241u          /* ARM64 "ARM\x64" */
 #define INITRD_HEADER_BYTES  64u
 #define INITRD_PAGE_4K       4096ull
@@ -326,6 +332,257 @@ static int initrd_remove(void *handoff)
     return 0;
 }
 
+#ifdef CONFIG_KSHIM_INITRD_LZ4
+static uint32_t initrd_crc32(const uint8_t *bytes, size_t len)
+{
+    static uint32_t table[256];
+    static int ready;
+    uint32_t crc = UINT32_MAX;
+    uint32_t i;
+
+    if (!ready) {
+        for (i = 0; i < 256U; ++i) {
+            uint32_t c = i;
+            unsigned bit;
+
+            for (bit = 0; bit < 8U; ++bit)
+                c = (c & 1U) ? (UINT32_C(0xedb88320) ^ (c >> 1)) : (c >> 1);
+            table[i] = c;
+        }
+        ready = 1;
+    }
+    while (len-- != 0U)
+        crc = table[(crc ^ *bytes++) & 0xffU] ^ (crc >> 8);
+    return ~crc;
+}
+
+static void initrd_clean_poc(uint64_t address, size_t size)
+{
+#if defined(__aarch64__)
+    uint64_t ctr;
+    uint64_t line;
+    uint64_t end = address + size;
+    uint64_t cur;
+
+    __asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));
+    line = UINT64_C(4) << ((ctr >> 16) & 0xfU);
+    for (cur = address & ~(line - 1U); cur < end; cur += line)
+        __asm__ volatile("dc cvac, %0" : : "r"(cur) : "memory");
+    __asm__ volatile("dsb sy" : : : "memory");
+#else
+    (void)address;
+    (void)size;
+#endif
+}
+
+/* A decompression window must stay inside usable RAM, avoid the runtime
+ * handoff and every reserved region, and sit in the same 1 GiB span as the
+ * kernel copy (the arm64 initrd rule).  The packed payload is optional: the
+ * caller first looks for space outside it, then falls back to the preferred
+ * window after copying the compressed source aside. */
+static bool initrd_window_safe(const void *handoff, size_t capacity,
+                               const struct kshim_initrd_context *ctx,
+                               uint64_t start, uint64_t end,
+                               bool allow_packed)
+{
+    uint64_t kernel_size = initrd_le64((const uint8_t *)ctx->header + 16);
+    uint64_t kernel_start;
+    uint64_t kernel_end;
+    uint64_t window_base;
+    uint64_t window_top;
+    struct dt_range span;
+
+    if (kernel_size < ctx->entry->size)
+        kernel_size = ctx->entry->size;
+    kernel_start = (ctx->entry->flags & MF_ENTRY_FLAG_COPY)
+        ? ctx->entry->load_address
+        : (ctx->packed_base + ctx->entry->offset);
+    if (kernel_start > UINT64_MAX - kernel_size)
+        return false;
+    kernel_end = kernel_start + kernel_size;
+
+    window_base = (kernel_start < start ? kernel_start : start) &
+                  ~(INITRD_WINDOW_ALIGN - 1);
+    window_top = kernel_end > end ? kernel_end : end;
+    if (window_top < window_base ||
+        window_top - window_base > INITRD_WINDOW_MAX)
+        return false;
+
+    if (!allow_packed &&
+        initrd_overlaps(start, end, ctx->packed_base, ctx->packed_payload_size))
+        return false;
+    if (initrd_overlaps(start, end, kernel_start, kernel_size) ||
+        initrd_overlaps(start, end, UINT64_C(0xA7000000), UINT64_C(0x01000000)) ||
+        initrd_overlaps(start, end, (uint64_t)(uintptr_t)handoff,
+                        (uint64_t)capacity))
+        return false;
+    if (initrd_span(&ctx->runtime, &span) ||
+        initrd_overlaps(start, end, span.base, span.size))
+        return false;
+    if (initrd_span(&ctx->runtime_fdt, &span) ||
+        initrd_overlaps(start, end, span.base, span.size))
+        return false;
+    if (initrd_span(&ctx->payload_fdt, &span) ||
+        initrd_overlaps(start, end, span.base, span.size))
+        return false;
+    if (!initrd_ram_covers(handoff, start, end))
+        return false;
+    return !initrd_reservations_conflict(handoff, start, end);
+}
+
+static uint64_t initrd_find_decomp_window(const void *handoff, size_t capacity,
+                                          const struct kshim_initrd_context *ctx,
+                                          uint64_t size, bool allow_packed,
+                                          uint64_t excl_base,
+                                          uint64_t excl_size)
+{
+    static const uint64_t starts[] = { UINT64_C(0xBA000000),
+                                       UINT64_C(0x80000000) };
+    static const uint64_t ends[] = { UINT64_C(0x100000000),
+                                     UINT64_C(0xBA000000) };
+    unsigned pass;
+
+    for (pass = 0; pass < 2; ++pass) {
+        uint64_t cand;
+
+        for (cand = starts[pass]; cand + size <= ends[pass];
+             cand += UINT64_C(0x200000)) {
+            if (initrd_overlaps(cand, cand + size, excl_base, excl_size))
+                continue;
+            if (initrd_window_safe(handoff, capacity, ctx, cand, cand + size,
+                                   allow_packed))
+                return cand;
+        }
+    }
+    return 0;
+}
+
+/* KSHMLZ41: 32-byte header followed by LZ4 blocks.  The raw FAT32 image is
+ * advertised to Linux only after every block and the whole-image CRC pass. */
+static int initrd_maybe_decompress_kshmlz41(const void *handoff, size_t capacity,
+                                            const struct kshim_initrd_context *ctx,
+                                            uint64_t *io_start, uint64_t *io_end)
+{
+    uint64_t src_start = *io_start;
+    uint64_t src_end = *io_end;
+    uint64_t alloc_size;
+    uint64_t tmp_size;
+    uint64_t preferred;
+    uint64_t dest;
+    uint64_t tmp;
+    uint64_t src_off;
+    uint64_t out_off;
+    const uint8_t *hdr;
+    const uint8_t *src;
+    uint32_t raw_size;
+    uint32_t block_size;
+    uint32_t block_count;
+    uint32_t raw_crc;
+    uint32_t total_size;
+    uint32_t i;
+    int mmu_started = 0;
+    int rc = -FDT_ERR_BADVALUE;
+
+    if (src_end <= src_start || src_end - src_start < 32U)
+        return 0;
+    hdr = (const uint8_t *)(uintptr_t)src_start;
+    if (memcmp(hdr, "KSHMLZ41", 8) != 0)
+        return 0;
+
+    raw_size = initrd_le32(hdr + 8);
+    block_size = initrd_le32(hdr + 12);
+    block_count = initrd_le32(hdr + 16);
+    raw_crc = initrd_le32(hdr + 20);
+    total_size = initrd_le32(hdr + 24);
+    if (initrd_crc32(hdr, 28U) != initrd_le32(hdr + 28))
+        return -FDT_ERR_BADVALUE;
+    if (raw_size == 0U || raw_size > UINT32_C(256) * 1024U * 1024U ||
+        block_size == 0U || block_size > UINT32_C(8) * 1024U * 1024U ||
+        total_size < 32U || (uint64_t)total_size > src_end - src_start)
+        return -FDT_ERR_BADVALUE;
+    if (block_count != (raw_size + block_size - 1U) / block_size)
+        return -FDT_ERR_BADVALUE;
+
+    if (!kshim_mmu_is_enabled() && ctx->runtime_fdt.base != 0U) {
+        kshim_mmu_early_config_t cfg = {
+            .fdt = (const void *)(uintptr_t)ctx->runtime_fdt.base,
+            .payload_base = ctx->packed_base,
+            .payload_end = ctx->packed_base + ctx->packed_payload_size,
+        };
+
+        if (kshim_mmu_configure_early(&cfg) == 0)
+            mmu_started = 1;
+    }
+
+    alloc_size = ((uint64_t)raw_size + UINT64_C(0xffff)) & ~UINT64_C(0xffff);
+    tmp_size = ((uint64_t)total_size + UINT64_C(0xffff)) & ~UINT64_C(0xffff);
+
+    /* Prefer the EfiReservedMemoryType window after the packed payload.  If it
+     * is occupied, scan RAM; only then reuse the preferred window inside the
+     * payload, after the compressed source has been copied to the scratch
+     * window. */
+    preferred = (ctx->packed_base + UINT64_C(0x03600000) + UINT64_C(0xffff)) &
+                ~UINT64_C(0xffff);
+    dest = preferred;
+    if (!initrd_window_safe(handoff, capacity, ctx, dest, dest + alloc_size,
+                            false)) {
+        dest = initrd_find_decomp_window(handoff, capacity, ctx, alloc_size,
+                                         false, 0U, 0U);
+        if (dest == 0U &&
+            initrd_window_safe(handoff, capacity, ctx, preferred,
+                               preferred + alloc_size, true))
+            dest = preferred;
+    }
+    if (dest == 0U)
+        goto out;
+    tmp = initrd_find_decomp_window(handoff, capacity, ctx, tmp_size, false,
+                                    dest, alloc_size);
+    if (tmp == 0U)
+        goto out;
+
+    memcpy((void *)(uintptr_t)tmp, hdr, (size_t)total_size);
+    src = (const uint8_t *)(uintptr_t)tmp;
+    src_off = 32U;
+    out_off = 0U;
+    for (i = 0; i < block_count; ++i) {
+        uint32_t comp_len;
+        uint32_t remain;
+        uint32_t want;
+        int decoded;
+
+        if (src_off + 4U > total_size)
+            goto out;
+        comp_len = initrd_le32(src + src_off);
+        src_off += 4U;
+        if (comp_len == 0U || src_off + comp_len > total_size)
+            goto out;
+        remain = raw_size - (uint32_t)out_off;
+        want = remain > block_size ? block_size : remain;
+        decoded = LZ4_decompress_safe((const char *)(src + src_off),
+                                      (char *)(uintptr_t)(dest + out_off),
+                                      (int)comp_len, (int)want);
+        if (decoded != (int)want)
+            goto out;
+        src_off += comp_len;
+        out_off += want;
+    }
+    if (out_off != raw_size || src_off != total_size)
+        goto out;
+    if (initrd_crc32((const uint8_t *)(uintptr_t)dest, raw_size) != raw_crc)
+        goto out;
+
+    initrd_clean_poc(dest, raw_size);
+    *io_start = dest;
+    *io_end = dest + raw_size;
+    rc = 0;
+
+out:
+    if (mmu_started)
+        (void)kshim_mmu_prepare_handoff();
+    return rc;
+}
+#endif
+
 int kshim_initrd_apply(void *handoff, size_t capacity,
                        const struct kshim_initrd_context *ctx)
 {
@@ -355,6 +612,12 @@ int kshim_initrd_apply(void *handoff, size_t capacity,
         int rc = initrd_resolve(handoff, capacity, ctx, reference, &start, &end);
         if (rc != 0)
             return rc;
+#ifdef CONFIG_KSHIM_INITRD_LZ4
+        rc = initrd_maybe_decompress_kshmlz41(handoff, capacity, ctx,
+                                              &start, &end);
+        if (rc != 0)
+            return rc;
+#endif
     }
 
     /* All semantic checks passed: only now mutate the tree. The caller

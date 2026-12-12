@@ -57,7 +57,9 @@ fastboot flash boot_a out/boot_a_debian.img
 
 - Android is the default with an 8-second countdown; choosing Linux boots the
   embedded Linux Image + DTB.
-- The root partition is found via `root=PARTLABEL=linux`; there is no initrd.
+- The root partition is found via `root=PARTLABEL=linux`; this Debian image has
+  no initrd. If you pass `--initrd`, it is stored as a KSHMLZ41 stream and
+  decompressed by the runtime; use `--no-compress-initrd` to opt out.
 - The last boot preselects an entry, but the menu still appears and the
   countdown still applies.
 - To change kernel or distro: extract the new Image/DTB, run `make-boot.sh`

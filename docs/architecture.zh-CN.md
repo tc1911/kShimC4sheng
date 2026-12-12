@@ -23,6 +23,28 @@ ABL
 manifest 由 MultiBootKernelPatcher 生成；`packer/manifest.py` 可在不启动设备
 的情况下回读校验条目、DTB bootargs 和 initrd 索引。
 
+## initrd 压缩
+
+带 initrd 时，`make-boot.sh` 默认把它存成 KSHMLZ41 流：32 字节头加多个独立
+LZ4 block，头里记录 magic、原始大小、block 大小/数量、原始 CRC32、流大小和
+头 CRC32。打包器把 initrd 条目按 64 KiB 对齐，保证原地解码不会跨流读写。
+
+启动时 runtime 先从 DT 解析 initrd 条目，再把它解压到 packed payload 之后的
+临时窗口。分配器避开 `0xA7000000` 起的 16 MiB boot 区域，原始镜像上限
+256 MiB、单 block 上限 8 MiB，并校验头、block 和整图 CRC。解压失败会退回
+按声明的原始大小扫描；`--no-compress-initrd` 可完全跳过该格式。
+
+## 壁纸
+
+`--wallpaper` 会把一张 baseline JPEG 作为名为 `wallpaper` 的 manifest Blob
+附上；重复该参数会存成 `wallpaper`、`wallpaper-2`……，runtime 每次启动用
+系统计数器随机挑一张。打开菜单前 runtime 遍历 manifest 找到这些条目，把选中
+的指针交给 LVGL；Atlas UI 在显示 scratch 区把它解码成 ARGB8888。manifest 含
+Shim 最多 50 个条目，因此最多 46 张壁纸（带 initrd 时 45 张）；打包器在调用
+原生打包器前就会拒绝超出上限的配置。解码器不缩放，图片尺寸需要提前
+处理好。壁纸只在 `CONFIG_KSHIM_UI_ATLAS` 下编译；没有该条目时菜单继续使用
+程序化渐变。scratch 区默认映射为 write-back，除非被 no-map 保留区覆盖。
+
 ## 为什么放在 boot_a
 
 sheng 是 A/B 设备，ABL 按当前槽位加载 `boot_x`、`init_boot_x`、

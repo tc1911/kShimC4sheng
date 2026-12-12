@@ -520,11 +520,12 @@ static int start_menu(const void *fdt, int skip_ui)
         (kshim_mmu_root_table() || kshim_mmu_configure_default(fdt) == 0))
         (void)kshim_mmu_enable_current_cpu();
     kshim_boot_metrics_record_once(KSHIM_BOOT_STAGE_MMU);
-    /* The UI scratch sits in the same no-map display reservation; map it
-     * non-cacheable before LVGL writes its fonts and background there. */
+    /* Keep the cache policy chosen when the scratch range was validated:
+     * write-back when it is ordinary memory, non-cacheable when a no-map
+     * reservation covers it. */
     if (kshim_mmu_is_enabled() != 0 && r->ui_scratch.size != 0U)
         (void)kshim_mmu_add_region(r->ui_scratch.base, r->ui_scratch.size,
-                                   KSHIM_MMU_NORMAL_NC,
+                                   r->ui_scratch_type,
                                    KSHIM_MMU_READ | KSHIM_MMU_WRITE);
     kshim_lvgl_set_scratch((void *)(uintptr_t)r->ui_scratch.base,
                            (size_t)r->ui_scratch.size);

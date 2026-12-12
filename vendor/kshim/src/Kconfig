@@ -23,6 +23,14 @@ config KSHIM_DIAG_PAINT
       solid colour for five seconds, then continue.  A red screen proves
       that the framebuffer address/stride/format are correct.
 
+config KSHIM_INITRD_LZ4
+    bool "Support KSHMLZ41-compressed Linux initrd"
+    default y
+    help
+      Accept a KSHMLZ41-compressed initrd, copy it to a validated RAM window,
+      and advertise the decompressed initrd to Linux.  Raw initrds keep
+      working, so an older packer does not need to change when this is on.
+
 config KSHIM_SPLASH_FALLBACK
     bool "Use the continuous splash reservation as the menu framebuffer"
     default n

@@ -38,7 +38,8 @@ python windows\build.py --stock-boot stock.img --distro-boot boot.img ^
 ```
 
 `--default linux`, `--timeout-ms 30000` and the other options match
-`scripts/make-boot.sh` on Linux.
+`scripts/make-boot.sh` on Linux. `--wallpaper` can be repeated (up to 46, or 45
+with an initrd) to store several wallpapers; the runtime picks one per boot.
 
 ## Notes
 

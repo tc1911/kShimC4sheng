@@ -6,10 +6,12 @@
 (sheng), built from `config/sheng_defconfig`.
 
 - size: 4,194,304 B
-- sha256: `4194554fbb58eb533d4d98fbeda5a1507b7b5d492d433877dbdf9f47c8d44680`
+- sha256: `fd6533a91f3b9cbf55112a778df63f20a9405c52689f12c796e43b89a463c89e`
 - source: `vendor/kshim` plus local patches (see `vendor/README.md`)
 - toolchain: aarch64-linux-gnu-gcc 16.2.0
+- includes KSHMLZ41 initrd decompression and Atlas wallpaper decoding with
+  per-boot random selection
 
-You only need to rebuild it when the menu or its configuration changes.
+You only need to rebuild it when the menu, the initrd/wallpaper code, or its configuration changes.
 Merging a different Android boot image or Linux kernel does **not** require a
 cross compiler — `scripts/make-boot.sh` reuses this file.

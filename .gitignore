@@ -1,5 +1,7 @@
 build/
-tools/
+tools/*
+!tools/compress_initrd_lz4.py
+!tools/gen_atlas_wallpaper.py
 out/
 __pycache__/
 *.pyc

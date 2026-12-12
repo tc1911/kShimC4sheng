@@ -2,6 +2,40 @@
 
 **English** | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.0.7 — 2026-12-12
+
+### Version
+- Bumped to `0.0.7`.
+
+### Initrd
+- `make-boot.sh` now stores an optional initrd as a KSHMLZ41 stream by default:
+  32-byte header, 1 MiB LZ4 blocks and CRC32 for the header, each block and the
+  full raw image.
+- The runtime decompresses it into a temporary RAM window after the packed payload,
+  excluding the `0xA7000000` 16 MiB boot region; raw images are capped at
+  256 MiB and blocks at 8 MiB. A failed decode falls back to scanning the
+  declared raw size.
+- The packer aligns the initrd entry to 64 KiB. `--no-compress-initrd` keeps
+  the old raw behavior.
+
+### Wallpaper
+- Added `--wallpaper`, which appends a baseline JPEG as a manifest Blob named
+  `wallpaper`; the Atlas menu decodes it to ARGB8888 in the display scratch
+  area and keeps the procedural gradient when no image is present.
+- `--wallpaper` is repeatable: extra images are stored as `wallpaper-2`, ...,
+  and the runtime picks one at random on each boot. The packer caps this at
+  46 images (45 with an initrd) to stay within the 50-entry manifest limit and
+  reports a clear error beyond that.
+- Added `tools/gen_atlas_wallpaper.py` to crop, resize, vignette and encode a
+  2400×1600 baseline JPEG.
+- The UI scratch area now uses its real cacheability instead of always being
+  mapped non-cacheable.
+
+### Tests and docs
+- Added packer tests for single/multiple wallpaper entries and non-JPEG
+  rejection.
+- Documented the initrd container, wallpaper path and new build flags.
+
 ## 0.0.6 — 2026-11-09
 
 ### Version

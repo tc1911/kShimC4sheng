@@ -16,11 +16,13 @@ options:
   --default android|linux   menu default (default: android)
   --timeout-ms N      menu timeout (default: 8000)
   --bootargs STR      Linux cmdline (default: root=PARTLABEL=linux rw rootwait)
+  --wallpaper <jpg>   optional Atlas menu wallpaper (repeat to choose randomly)
+  --no-compress-initrd   store the initrd raw instead of KSHMLZ41
   --keep-payload      keep the extracted payload directory
   -h, --help
 
-The runtime only changes when the menu/config changes; extract + repack do not
-need a cross compiler. If the packer binary is missing it is built with cmake.
+The runtime only changes when the menu, initrd/wallpaper code, or config
+changes; extract + repack do not need a cross compiler. If the packer binary is missing it is built with cmake.
 USAGE
 }
 
@@ -31,7 +33,7 @@ if [ -z "$runtime" ]; then
   else runtime="$ROOT/prebuilt/sheng-runtime.bin"; fi
 fi
 default="$SHENG_DEFAULT_OS"; timeout="$SHENG_TIMEOUT_MS"; bootargs="$SHENG_BOOTARGS"
-keep=0
+keep=0; wallpapers=(); compress=1
 while [ $# -gt 0 ]; do
   case "$1" in
     --stock-boot) stock=$2; shift 2 ;;
@@ -44,6 +46,9 @@ while [ $# -gt 0 ]; do
     --default) default=$2; shift 2 ;;
     --timeout-ms) timeout=$2; shift 2 ;;
     --bootargs) bootargs=$2; shift 2 ;;
+    --wallpaper) wallpapers+=("$2"); shift 2 ;;
+    --compress-initrd) compress=1; shift ;;
+    --no-compress-initrd) compress=0; shift ;;
     --keep-payload) keep=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown argument: $1" >&2; usage >&2; exit 1 ;;
@@ -92,9 +97,13 @@ fi
 "$ROOT/scripts/prepare.sh" "${prep[@]}"
 [ "$keep" -eq 1 ] && echo "payload kept in $work"
 
-"$ROOT/scripts/build.sh" \
-  --payload "$work" --runtime "$runtime" --out "$out" \
+build_args=(
+  --payload "$work" --runtime "$runtime" --out "$out"
   --default "$default" --timeout-ms "$timeout" --bootargs "$bootargs"
+)
+[ "$compress" -eq 1 ] || build_args+=(--no-compress-initrd)
+for w in "${wallpapers[@]}"; do build_args+=(--wallpaper "$w"); done
+"$ROOT/scripts/build.sh" "${build_args[@]}"
 
 echo
 echo "boot image: $out"

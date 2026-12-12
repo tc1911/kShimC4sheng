@@ -10,7 +10,7 @@ After flashing to `boot_a`, every boot starts with the menu:
 - **Android** — jumps to the stock kernel; ABL continues with
   `init_boot_a` / `vendor_boot_a` / `dtbo_a`. No slot switch, no reboot.
 - **Linux** — boots the `linux` partition with an embedded Image + DTB
-  (and optional initrd), using `root=PARTLABEL=linux`.
+  (and optional LZ4-compressed initrd), using `root=PARTLABEL=linux`.
 
 Touch is not supported; use the volume keys to move and the power key to confirm.
 
@@ -24,6 +24,8 @@ the charger screen work.
 
 - UI: Atlas, six pages (Boot environment / Advanced boot / Settings /
   Language / Boot delay / Device info).
+- Wallpaper: repeat `--wallpaper` to store up to 46 JPEGs (45 with an initrd);
+  the runtime picks one at random on every boot.
 - Menu-to-OS handoff: about 13 s (Android) / 11 s (Linux); the first switch to
   a different entry adds about 6 s for the SDAM write.
 - Lives in `boot_a`, slot A; no `misc`, no `slot_suffix` changes.
@@ -48,12 +50,30 @@ scripts/make-boot.sh \
   --linux-image Image \
   --dtb sm8550-xiaomi-sheng.dtb \
   --initrd initramfs.img \
+  --wallpaper art.jpg \
+  --wallpaper sunset.jpg \
   --out out/boot_a.img
 ```
 
 Only `python3` + `bash` are required. The packer is built automatically on
 first use. If you do not change the runtime, no cross compiler is needed:
 `prebuilt/sheng-runtime.bin` is used as-is.
+
+Initrds are compressed with the in-house KSHMLZ41 format by default; use
+`--no-compress-initrd` to keep the raw image. The runtime decompresses the
+initrd into a temporary RAM window before handing off to Linux. The
+Each `--wallpaper` attaches a baseline JPEG as a manifest Blob and is only
+used by the Atlas menu; repeat the flag to store several and the runtime picks
+one at random on every boot. The 50-entry manifest leaves room for at most 46
+wallpapers (45 with an initrd); more is rejected with an error. Generate one
+with:
+
+```sh
+python3 tools/gen_atlas_wallpaper.py --src photo.jpg --out art.jpg
+```
+
+The wallpaper generator needs `numpy` and `Pillow`; the boot image path does
+not.
 
 Test with a one-shot boot first; nothing is written to the partition:
 
@@ -101,6 +121,7 @@ The result must be exactly 4 MiB and is copied to `out/runtime.bin`;
 
 ```text
 packer/     boot image parsing, payload extraction, manifest packing/verification
+tools/      initrd compression and optional wallpaper generator
 config/     sheng partition/default configuration and defconfig
 scripts/    build, backup, test boot, flash
 vendor/     kShimC runtime and MultiBootKernelPatcher
@@ -119,6 +140,9 @@ tests/      pure-Python synthetic image regression tests
 - The last-boot record is best-effort: if the PMIC clears SDAM, Android is the
   fallback default.
 - Only `boot_a` is written; `super`, `userdata` and `linux` are untouched.
+- The Atlas wallpaper is decoded without scaling; a JPEG larger than the display
+  scratch area is skipped and the gradient is shown instead. Prefer the
+  generator's 2400×1600 baseline output.
 
 ## Documentation
 

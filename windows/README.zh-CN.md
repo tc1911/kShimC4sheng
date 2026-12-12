@@ -33,6 +33,8 @@ python windows\build.py --stock-boot stock.img --distro-boot boot.img ^
 ```
 
 `--default linux`、`--timeout-ms 30000` 等参数与 Linux 版 `scripts/make-boot.sh` 相同。
+`--wallpaper` 同样可重复（最多 46 张，带 initrd 时 45 张），runtime 每次启动
+随机挑一张。
 
 ## 说明
 

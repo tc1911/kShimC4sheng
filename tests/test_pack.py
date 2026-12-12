@@ -96,6 +96,7 @@ class PackTest(unittest.TestCase):
         self.assertEqual([e["name"] for e in m["entries"]],
                          ["Android", "Linux", "sheng-dtb", "initrd", "Attached Shim"])
         self.assertEqual(m["entries"][3]["type_name"], "Blob")
+        self.assertEqual(m["entries"][3]["offset"] % (64 * 1024), 0)
         entry = m["entries"][2]
         dtb = image["kernel"][entry["offset"]:entry["offset"] + entry["size"]]
         dtb_path = os.path.join(self.d, "out.dtb")
@@ -103,6 +104,67 @@ class PackTest(unittest.TestCase):
         idx = subprocess.run(["fdtget", "-t", "u", dtb_path, "/chosen", "kshim,initrd-entry"],
                              capture_output=True, text=True, check=True).stdout.strip()
         self.assertEqual(idx, "3")
+
+    def test_wallpaper_entry(self):
+        wallpaper = os.path.join(self.d, "wallpaper.jpg")
+        open(wallpaper, "wb").write(b"\xff\xd8\xff\xe0" + b"\0" * 12)
+        p = self.build("--wallpaper", wallpaper)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        _, m = self.load()
+        self.assertEqual([e["name"] for e in m["entries"]],
+                         ["Android", "Linux", "sheng-dtb", "wallpaper", "Attached Shim"])
+        entry = m["entries"][3]
+        self.assertEqual(entry["type_name"], "Blob")
+        self.assertEqual(entry["size"], 16)
+
+    def test_initrd_and_wallpaper_entries(self):
+        initrd = os.path.join(self.d, "initrd.img")
+        open(initrd, "wb").write(b"x" * 4096)
+        wallpaper = os.path.join(self.d, "wallpaper.jpg")
+        open(wallpaper, "wb").write(b"\xff\xd8\xff\xe0" + b"\0" * 12)
+        p = self.build("--initrd", initrd, "--wallpaper", wallpaper)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        _, m = self.load()
+        self.assertEqual([e["name"] for e in m["entries"]],
+                         ["Android", "Linux", "sheng-dtb", "initrd", "wallpaper",
+                          "Attached Shim"])
+        self.assertEqual(m["entries"][1]["dtb_entry"], 2)
+        self.assertEqual(m["entries"][3]["offset"] % (64 * 1024), 0)
+
+    def test_multiple_wallpaper_entries(self):
+        wallpapers = []
+        for index, size in ((1, 16), (2, 32), (3, 24)):
+            path = os.path.join(self.d, "art%d.jpg" % index)
+            open(path, "wb").write(b"\xff\xd8\xff\xe0" + b"\0" * size)
+            wallpapers += ["--wallpaper", path]
+        p = self.build(*wallpapers)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        _, m = self.load()
+        self.assertEqual([e["name"] for e in m["entries"]],
+                         ["Android", "Linux", "sheng-dtb", "wallpaper",
+                          "wallpaper-2", "wallpaper-3", "Attached Shim"])
+        self.assertEqual([m["entries"][i]["size"] for i in (3, 4, 5)],
+                         [20, 36, 28])
+        report = json.load(open(self.out + ".json"))
+        self.assertEqual(report["wallpaper_indexes"], [3, 4, 5])
+
+    def test_rejects_too_many_wallpapers(self):
+        args = []
+        for index in range(47):
+            path = os.path.join(self.d, "many%d.jpg" % index)
+            open(path, "wb").write(b"\xff\xd8\xff\xe0" + b"\0" * 8)
+            args += ["--wallpaper", path]
+        p = self.build(*args)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("too many manifest entries", p.stderr)
+        self.assertIn("at most 46 wallpaper(s)", p.stderr)
+
+    def test_rejects_non_jpeg_wallpaper(self):
+        wallpaper = os.path.join(self.d, "wallpaper.bin")
+        open(wallpaper, "wb").write(b"not a jpeg")
+        p = self.build("--wallpaper", wallpaper)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("JPEG", p.stderr)
 
     def test_rejects_oversized_payload(self):
         p = self.build("--partition-size", "1048576")

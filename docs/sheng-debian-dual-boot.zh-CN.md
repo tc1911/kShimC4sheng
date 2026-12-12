@@ -52,7 +52,9 @@ fastboot flash boot_a out/boot_a_debian.img
 ## 启动行为
 
 - 默认 Android，8 秒倒计时；选择 Linux 会启动内嵌的 Linux Image + DTB。
-- 根分区通过 `root=PARTLABEL=linux` 查找，没有 initrd。
+- 根分区通过 `root=PARTLABEL=linux` 查找；这个 Debian 镜像没有 initrd。
+  如果传入 `--initrd`，默认会存成 KSHMLZ41 流并由 runtime 解压；
+  加 `--no-compress-initrd` 可关闭。
 - 上次启动会预选条目，但菜单仍会出现，倒计时仍生效。
 - 换内核或发行版：提取新的 Image/DTB，重跑 `make-boot.sh` 并重刷 `boot_a`。
 

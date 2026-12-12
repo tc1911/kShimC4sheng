@@ -26,6 +26,34 @@ The manifest is produced by MultiBootKernelPatcher; `packer/manifest.py` can
 read it back and verify entries, DTB bootargs and the initrd index without
 booting the device.
 
+## Initrd compression
+
+When an initrd is present, `make-boot.sh` stores it as a KSHMLZ41 stream by
+default. The format is a 32-byte header plus independent LZ4 blocks: magic,
+raw size, block size/count, raw CRC32, stream size and header CRC32. The packer
+aligns the initrd entry to 64 KiB so the in-place decoder never reads or writes
+across the stream.
+
+At boot the runtime resolves the initrd entry from DT, then decompresses it
+into a temporary RAM window after the packed payload. The allocator excludes the
+`0xA7000000` 16 MiB boot region, caps the raw image at 256 MiB and each block at
+8 MiB, and validates header, block and full-image CRCs. If decompression fails
+it falls back to scanning for the declared raw size; `--no-compress-initrd`
+skips the format entirely.
+
+## Wallpaper
+
+`--wallpaper` appends a baseline JPEG as a manifest Blob named `wallpaper`;
+repeating it stores `wallpaper`, `wallpaper-2`, ... and the runtime picks one
+per boot with the system counter. Before opening the menu the runtime scans the
+manifest for those entries and hands the chosen pointer to LVGL; the Atlas UI
+decodes it to ARGB8888 in the display scratch area. The manifest holds at most
+50 entries including the Shim, so 46 wallpapers fit (45 with an initrd); the
+packer rejects anything larger before invoking the native packer. The decoder does not scale, so the image must already match the desired
+size. Wallpaper support is compiled only with `CONFIG_KSHIM_UI_ATLAS`; without
+an entry the menu keeps its procedural gradient. The scratch area is mapped
+write-back unless a no-map reservation covers it.
+
 ## Why boot_a
 
 sheng is an A/B device: ABL loads `boot_x`, `init_boot_x`, `vendor_boot_x` and

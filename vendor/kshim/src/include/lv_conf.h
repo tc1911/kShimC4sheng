@@ -65,6 +65,7 @@
 #define LV_TINY_TTF_FILE_SUPPORT 0
 #define LV_TINY_TTF_CACHE_GLYPH_CNT 128
 #define LV_USE_LZ4_INTERNAL 1
+#define LV_USE_TJPGD 1
 #define LV_TXT_ENC LV_TXT_ENC_UTF8
 
 /* The menu only needs labels, buttons, and a list. */

@@ -29,7 +29,15 @@ released under **GPL-3.0**:
 - `config/` — sheng defconfig, partition and cmdline settings.
 - `vendor/kshim/src/ui/menu_atlas.h`, `atlas_icons.h`, `tools/gen_atlas_icons.py` —
   Atlas six-page UI and icons.
+- `vendor/kshim/src/dt/initrd.c` — KSHMLZ41 decompression; `tools/compress_initrd_lz4.py`
+  — dependency-free encoder.
+- `vendor/kshim/src/ui/atlas_wallpaper.c`, `include/atlas_wallpaper.h`,
+  `tools/gen_atlas_wallpaper.py` — optional Atlas wallpaper.
 - `tests/`, `windows/`, `docs/`, `docs/ui-preview/render.py`.
+
+Wallpaper JPEGs are user-supplied and are **not** distributed with this
+repository. Check the source image's license before redistributing a boot
+image that embeds one.
 
 The sheng patch list is in `patches/README.md` and `vendor/README.md`.
 
@@ -40,7 +48,7 @@ The sheng patch list is in `patches/README.md` and `vendor/README.md`.
 | `vendor/kshim/` | [sunflower2333/kShimC](https://github.com/sunflower2333/kShimC), via armadaos-freedom commit `244b7451` (2026-10-22), `devices/lenovo-tb323fu/boot/kshim-success-source` | GPL-3.0 |
 | `vendor/packer/` | [Project-Aloha/DualBootKernelPatcher](https://github.com/Project-Aloha/DualBootKernelPatcher) (MBKP 2.0.0.0) | GPL-3.0-or-later |
 | `vendor/packer/lib/inih/` | [benhoyt/inih](https://github.com/benhoyt/inih) | BSD-3-Clause |
-| `prebuilt/sheng-runtime.bin` | built by this repository, 4 MiB, sha256 `4194554fbb58eb533d4d98fbeda5a1507b7b5d492d433877dbdf9f47c8d44680` | GPL-3.0 |
+| `prebuilt/sheng-runtime.bin` | built by this repository, 4 MiB, sha256 `fd6533a91f3b9cbf55112a778df63f20a9405c52689f12c796e43b89a463c89e` | GPL-3.0 |
 | `prebuilt/windows/*.exe` | cross-compiled with LLVM-MinGW 20261020 | GPL-3.0-or-later |
 
 ## Fetched at build time (not committed)

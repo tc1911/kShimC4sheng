@@ -26,6 +26,7 @@ struct kshim_resources {
     /* Free display-reservation memory past the scanout frame (or the
      * Kconfig test window) for the UI's font and background textures. */
     struct dt_range ui_scratch;
+    kshim_mmu_memory_type_t ui_scratch_type;
     kshim_mmu_region_t mappings[KSHIM_RESOURCE_MAX];
     size_t mapping_count;
     int spmi_status, touch_status, splash_status;

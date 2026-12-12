@@ -5,7 +5,8 @@ Layout produced by MultiBootKernelPatcher:
   entry 0  stock Android kernel   (BaseImage, ABL supplies initrd/DT)
   entry 1  Linux Image            (raw ARM64 Image)
   entry 2  DTB                    (sheng.dtb, /chosen bootargs rewritten)
-  entry 3  initrd                 (optional Blob)
+  entry 3+ optional initrd        (Blob, 64 KiB aligned)
+  entry 3+ optional wallpaper     (one or more baseline JPEG Blobs)
   entry N  Shim                   (4 MiB runtime, appended by the packer)
 """
 
@@ -13,6 +14,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -31,12 +33,30 @@ DEFAULT_PACKER = os.environ.get("KSHIM_PACKER") or os.path.join(
     "MultiBootKernelPatcher" + (".exe" if os.name == "nt" else ""))
 DEFAULT_PARTITION = 201326592  # sheng boot_a/b, 192 MiB
 AVB_RESERVE = 64 * 1024
+MANIFEST_HEADER = os.path.join(
+    ROOT, "vendor", "kshim", "src", "include", "manifest.h")
 DTB_MAGIC = b"\xd0\x0d\xfe\xed"
 
 
 def die(msg):
     print("error: %s" % msg, file=sys.stderr)
     raise SystemExit(1)
+
+
+def read_manifest_max_entries():
+    try:
+        with open(MANIFEST_HEADER, encoding="utf-8") as f:
+            text = f.read()
+    except OSError as exc:
+        die("cannot read manifest limit from %s: %s" % (MANIFEST_HEADER, exc))
+    match = re.search(r"^#define\s+MANIFEST_MAX_ENTRIES\s+(\d+)U?\b",
+                      text, re.MULTILINE)
+    if not match:
+        die("MANIFEST_MAX_ENTRIES not found in %s" % MANIFEST_HEADER)
+    return int(match.group(1))
+
+
+MAX_MANIFEST_ENTRIES = read_manifest_max_entries()
 
 
 def tool(name):
@@ -81,7 +101,29 @@ def patch_dtb(src, dst, bootargs, initrd_index):
         die("DTB /chosen bootargs mismatch: %r" % got)
 
 
-def write_config(path, args, staged):
+def build_entries(staged):
+    entries = [
+        {"name": "Android", "path": staged["android"], "type": "Linux",
+         "base": True, "align": 21},
+        {"name": "Linux", "path": staged["linux"], "type": "Linux",
+         "base": False, "align": 21},
+    ]
+    if staged.get("dtb"):
+        entries.append({"name": "sheng-dtb", "path": staged["dtb"],
+                        "type": "DTB", "base": False, "align": 3})
+    if staged.get("initrd"):
+        entries.append({"name": "initrd", "path": staged["initrd"],
+                        "type": "Blob", "base": False, "align": 16})
+    for index, path in enumerate(staged.get("wallpapers", []), 1):
+        name = "wallpaper" if index == 1 else "wallpaper-%d" % index
+        entries.append({"name": name, "path": path,
+                        "type": "Blob", "base": False, "align": 12})
+    return entries
+
+
+def write_config(path, args, staged, entries):
+    dtb_index = next((i for i, e in enumerate(entries)
+                      if e["name"] == "sheng-dtb"), None)
     blocks = [
         "[Pack]",
         "Shim = %s" % args.runtime,
@@ -89,47 +131,24 @@ def write_config(path, args, staged):
         "Default = %s" % args.default_section,
         "Timeout = %d" % args.timeout_ms,
         "",
-        "[Image-00]",
-        "Name = Android",
-        "Path = %s" % staged["android"],
-        "Type = Linux",
-        "BaseImage = true",
-        "Align = 21",
-        "",
-        "[Image-01]",
-        "Name = Linux",
-        "Path = %s" % staged["linux"],
-        "Type = Linux",
-        "BaseImage = false",
-        "Align = 21",
     ]
-    if staged.get("dtb"):
-        blocks += ["DeviceTreeBlob = Image-02", ""]
+    for index, entry in enumerate(entries):
         blocks += [
-            "[Image-02]",
-            "Name = sheng-dtb",
-            "Path = %s" % staged["dtb"],
-            "Type = DTB",
-            "BaseImage = false",
-            "Align = 3",
-            "",
+            "[Image-%02d]" % index,
+            "Name = %s" % entry["name"],
+            "Path = %s" % entry["path"],
+            "Type = %s" % entry["type"],
+            "BaseImage = %s" % ("true" if entry["base"] else "false"),
         ]
-    if staged.get("initrd"):
-        blocks += [
-            "[Image-03]",
-            "Name = initrd",
-            "Path = %s" % staged["initrd"],
-            "Type = Blob",
-            "BaseImage = false",
-            "Align = 12",
-            "",
-        ]
+        if dtb_index is not None and entry["name"] == "Linux":
+            blocks.append("DeviceTreeBlob = Image-%02d" % dtb_index)
+        blocks += ["Align = %d" % entry["align"], ""]
     blocks += ["[Manifest]", "Type = Manifest", ""]
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(blocks))
 
 
-def verify(packed, stock, staged, args):
+def verify(packed, stock, staged, args, entries):
     m = manifest.parse(packed)
     if m["image_size"] != len(packed):
         die("manifest image_size %d != packed size %d" % (m["image_size"], len(packed)))
@@ -147,11 +166,7 @@ def verify(packed, stock, staged, args):
         die("stock kernel header slots 0x20/0x28/0x30 are not zero; "
             "extract the kernel from a factory boot image")
 
-    exp = ["Android", "Linux"]
-    if staged.get("dtb"):
-        exp.append("sheng-dtb")
-    if staged.get("initrd"):
-        exp.append("initrd")
+    exp = [e["name"] for e in entries]
     names = [e["name"] for e in m["entries"]]
     if names[:len(exp)] != exp:
         die("manifest entries %r != expected %r" % (names, exp))
@@ -166,23 +181,34 @@ def verify(packed, stock, staged, args):
     if linux["type_name"] != "Linux":
         die("entry 1 is not a Linux image")
     if staged.get("dtb"):
+        dtb_index = exp.index("sheng-dtb")
         if "HAS_DTB" not in linux["flag_names"]:
             die("entry 1 has no DTB reference")
-        if linux["dtb_entry"] != 2:
-            die("entry 1 DTB reference %d != 2" % linux["dtb_entry"])
-        dtb_entry = m["entries"][2]
+        if linux["dtb_entry"] != dtb_index:
+            die("entry 1 DTB reference %d != %d" % (linux["dtb_entry"], dtb_index))
+        dtb_entry = m["entries"][dtb_index]
         if dtb_entry["type_name"] != "DTB":
-            die("entry 2 is not a DTB")
+            die("DTB entry is not a DTB")
         if packed[dtb_entry["offset"]:dtb_entry["offset"] + 4] != DTB_MAGIC:
-            die("entry 2 payload is not an FDT")
+            die("DTB payload is not an FDT")
         if dtb_entry["size"] != os.path.getsize(staged["dtb"]):
             die("DTB size mismatch")
     elif "HAS_DTB" in linux["flag_names"]:
         die("entry 1 unexpectedly carries a DTB")
     if staged.get("initrd"):
-        initrd_entry = m["entries"][len(exp) - 1]
-        if initrd_entry["type_name"] != "Blob" or initrd_entry["size"] != os.path.getsize(staged["initrd"]):
+        initrd_entry = m["entries"][exp.index("initrd")]
+        if (initrd_entry["type_name"] != "Blob" or
+                initrd_entry["size"] != os.path.getsize(staged["initrd"])):
             die("initrd entry mismatch")
+    for entry in entries:
+        if not entry["name"].startswith("wallpaper"):
+            continue
+        wallpaper_entry = m["entries"][exp.index(entry["name"])]
+        if (wallpaper_entry["type_name"] != "Blob" or
+                wallpaper_entry["size"] != os.path.getsize(entry["path"])):
+            die("wallpaper entry mismatch")
+        if packed[wallpaper_entry["offset"]:wallpaper_entry["offset"] + 3] != b"\xff\xd8\xff":
+            die("wallpaper payload is not a JPEG")
 
     shim = m["entries"][-1]
     if shim["type_name"] != "Shim" or "EXECUTABLE" not in shim["flag_names"]:
@@ -211,6 +237,9 @@ def main():
     ap.add_argument("--no-dtb", action="store_true",
                     help="diagnostic: omit the DTB entry and pass the ABL DT through")
     ap.add_argument("--initrd", help="optional initramfs/initrd image")
+    ap.add_argument("--wallpaper", action="append", metavar="JPEG",
+                    help="optional Atlas menu wallpaper; repeat to pick one "
+                         "at random each boot")
     ap.add_argument("--runtime", required=True, help="4 MiB kShimC runtime")
     ap.add_argument("--out", required=True, help="output boot image path")
     ap.add_argument("--default", choices=("android", "linux"), default="android")
@@ -222,11 +251,12 @@ def main():
     ap.add_argument("--pad-to", type=int, help="pad the boot image to this size")
     ap.add_argument("--keep-work", action="store_true")
     args = ap.parse_args()
-    for name in ("stock_boot", "distro_boot", "linux_image", "dtb", "initrd", "runtime",
-                 "packer", "out", "work"):
+    for name in ("stock_boot", "distro_boot", "linux_image", "dtb", "initrd",
+                 "runtime", "packer", "out", "work"):
         value = getattr(args, name)
         if value:
             setattr(args, name, os.path.abspath(value))
+    args.wallpaper = [os.path.abspath(p) for p in (args.wallpaper or [])]
 
     if args.distro_boot and (args.linux_image or args.dtb or args.initrd):
         die("--distro-boot cannot be combined with --linux-image/--dtb/--initrd")
@@ -290,6 +320,10 @@ def main():
     if len(runtime) != 4 * 1024 * 1024:
         die("runtime must be exactly 4 MiB, got %d" % len(runtime))
     initrd = read(args.initrd, "initrd") if args.initrd else None
+    wallpapers = [read(path, "wallpaper") for path in args.wallpaper]
+    for path, data in zip(args.wallpaper, wallpapers):
+        if data[:3] != b"\xff\xd8\xff":
+            die("%s is not a JPEG" % path)
 
     work = args.work
     os.makedirs(work, exist_ok=True)
@@ -307,12 +341,31 @@ def main():
         staged["initrd"] = os.path.join(work, "initrd.img")
         with open(staged["initrd"], "wb") as f:
             f.write(initrd)
+    if wallpapers:
+        staged["wallpapers"] = []
+        for index, data in enumerate(wallpapers, 1):
+            path = os.path.join(work, "wallpaper-%d.jpg" % index)
+            with open(path, "wb") as f:
+                f.write(data)
+            staged["wallpapers"].append(path)
 
-    initrd_index = 3 if initrd else None
+    entries = build_entries(staged)
+    total_entries = len(entries) + 1  # the packer appends the Shim
+    if total_entries > MAX_MANIFEST_ENTRIES:
+        wallpapers = sum(1 for e in entries if e["name"].startswith("wallpaper"))
+        limit = MAX_MANIFEST_ENTRIES - 1 - (len(entries) - wallpapers)
+        die("too many manifest entries: %d (max %d including the Shim); "
+            "at most %d wallpaper(s) fit %s"
+            % (total_entries, MAX_MANIFEST_ENTRIES, limit,
+               "with an initrd" if staged.get("initrd") else "without an initrd"))
+    initrd_index = next((i for i, e in enumerate(entries)
+                         if e["name"] == "initrd"), None)
+    wallpaper_indexes = [i for i, e in enumerate(entries)
+                         if e["name"].startswith("wallpaper")]
     if dtb:
         patch_dtb(args.dtb, staged["dtb"], args.bootargs, initrd_index)
     config = os.path.join(work, "pack.ini")
-    write_config(config, args, staged)
+    write_config(config, args, staged, entries)
 
     proc = subprocess.run([args.packer, config], capture_output=True, text=True)
     sys.stderr.write(proc.stdout)
@@ -320,7 +373,7 @@ def main():
     if proc.returncode != 0:
         die("MultiBootKernelPatcher failed (%d)" % proc.returncode)
     packed = read(staged["packed"], "packed kernel")
-    m = verify(packed, stock, staged, args)
+    m = verify(packed, stock, staged, args, entries)
 
     total = stock["page_size"] + len(packed)
     limit = args.partition_size - AVB_RESERVE
@@ -348,6 +401,7 @@ def main():
         "timeout_ms": args.timeout_ms,
         "bootargs": args.bootargs if dtb else None,
         "initrd_index": initrd_index,
+        "wallpaper_indexes": wallpaper_indexes,
         "manifest": m,
     }
     with open(args.out + ".json", "w", encoding="utf-8") as f:

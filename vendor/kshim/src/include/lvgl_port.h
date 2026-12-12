@@ -35,6 +35,10 @@ typedef enum {
  * too small) the menu uses a Latin-only font on a plain background. */
 void kshim_lvgl_set_scratch(void *Base, size_t Size);
 
+/* Optional ATLAS wallpaper JPEG from the manifest. Call before
+ * kshim_lvgl_init; the data must remain valid for the menu lifetime. */
+void kshim_lvgl_set_wallpaper(const void *Data, size_t Size);
+
 /* Non-zero when the menu draws with Noto Sans CJK. */
 int kshim_lvgl_has_cjk_font(const kshim_lvgl_t *Context);
 

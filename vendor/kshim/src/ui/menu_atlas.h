@@ -597,9 +597,21 @@ static int KshimAtlasInit(void)
 
   mAtlasRoot = AtlasBox(Screen, 0, 0, W, H, ATLAS_BG, LV_OPA_COVER, 0, ATLAS_BG, 0);
   if (mAtlasRoot == NULL) return -1;
-  lv_obj_set_style_bg_grad_color(mAtlasRoot, lv_color_hex(0x040a12), 0);
-  lv_obj_set_style_bg_grad_dir(mAtlasRoot, LV_GRAD_DIR_VER, 0);
-  {
+  if (mWallpaperReady != 0U) {
+    lv_obj_t *Wallpaper = lv_image_create(mAtlasRoot);
+    if (Wallpaper != NULL) {
+      lv_obj_set_pos(Wallpaper, 0, 0);
+      lv_obj_set_size(Wallpaper, W, H);
+      lv_image_set_src(Wallpaper, &mWallpaperImage);
+      lv_image_set_inner_align(Wallpaper, LV_IMAGE_ALIGN_STRETCH);
+      lv_image_set_antialias(Wallpaper, true);
+      lv_obj_remove_flag(Wallpaper, LV_OBJ_FLAG_CLICKABLE);
+    }
+  } else {
+    lv_obj_set_style_bg_grad_color(mAtlasRoot, lv_color_hex(0x040a12), 0);
+    lv_obj_set_style_bg_grad_dir(mAtlasRoot, LV_GRAD_DIR_VER, 0);
+  }
+  if (mWallpaperReady == 0U) {
     lv_obj_t *Glow = lv_obj_create(mAtlasRoot);
     if (Glow != NULL) {
       lv_obj_remove_style_all(Glow);
@@ -611,7 +623,7 @@ static int KshimAtlasInit(void)
       lv_obj_clear_flag(Glow, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     }
   }
-  {
+  if (mWallpaperReady == 0U) {
     lv_obj_t *Glow = lv_obj_create(mAtlasRoot);
     if (Glow != NULL) {
       lv_obj_remove_style_all(Glow);
@@ -635,12 +647,18 @@ static int KshimAtlasInit(void)
     lv_obj_set_style_text_align(mAtlasLang, LV_TEXT_ALIGN_RIGHT, 0);
 
   mAtlasSidebar = AtlasBox(mAtlasRoot, Margin, HeaderH, SideW, H - HeaderH - FooterH,
-                           ATLAS_PANEL, LV_OPA_TRANSP, 0, ATLAS_BORDER, 0);
+                           ATLAS_PANEL, mWallpaperReady != 0U ? LV_OPA_30 : LV_OPA_TRANSP,
+                           0, ATLAS_BORDER, 0);
   if (mAtlasSidebar == NULL) return -1;
+  if (mWallpaperReady != 0U)
+    lv_obj_set_style_border_opa(mAtlasSidebar, LV_OPA_30, 0);
   mAtlasContent = AtlasBox(mAtlasRoot, ContentX, HeaderH, ContentW,
-                           H - HeaderH - FooterH - 20, ATLAS_PANEL, LV_OPA_COVER,
+                           H - HeaderH - FooterH - 20, ATLAS_PANEL,
+                           mWallpaperReady != 0U ? LV_OPA_30 : LV_OPA_COVER,
                            22, ATLAS_BORDER, 1);
   if (mAtlasContent == NULL) return -1;
+  if (mWallpaperReady != 0U)
+    lv_obj_set_style_border_opa(mAtlasContent, LV_OPA_30, 0);
   lv_obj_set_style_pad_all(mAtlasContent, 56, 0);
 
   AtlasBox(mAtlasRoot, Margin, H - FooterH, W - 2 * Margin, 1, ATLAS_BORDER,

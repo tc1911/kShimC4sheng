@@ -9,8 +9,8 @@
 
 - **Android**：跳转原厂内核，ABL 继续加载 `init_boot_a` / `vendor_boot_a` /
   `dtbo_a`，不切槽、不重启。
-- **Linux**：用内嵌的 Image + DTB（+ 可选 initrd）启动 `linux` 分区，
-  根文件系统为 `root=PARTLABEL=linux`。
+- **Linux**：用内嵌的 Image + DTB（+ 可选 LZ4 压缩 initrd）启动 `linux`
+  分区，根文件系统为 `root=PARTLABEL=linux`。
 
 触屏未适配，使用音量键选择、电源键确认。
 
@@ -22,6 +22,7 @@
 上次启动记录、Recovery/Fastboot 和关机充电界面可用。
 
 - 当前 UI：Atlas 六页（启动环境 / 高级启动 / 设置 / 语言 / 开机延迟 / 设备信息）。
+- 壁纸：重复 `--wallpaper` 最多存 46 张（带 initrd 时 45 张），每次启动随机选一张。
 - 菜单确认到系统：Android 约 13 秒 / Linux 约 11 秒；首次切换到不同条目
   会多约 6 秒的 SDAM 写。
 - 常驻 `boot_a`，A 槽；不使用 `misc`、不切换 `slot_suffix`。
@@ -46,11 +47,25 @@ scripts/make-boot.sh \
   --linux-image Image \
   --dtb sm8550-xiaomi-sheng.dtb \
   --initrd initramfs.img \
+  --wallpaper art.jpg \
+  --wallpaper sunset.jpg \
   --out out/boot_a.img
 ```
 
 只依赖 `python3` + `bash`，首次会自动编译打包器；不改 runtime 时不需要交叉
 编译器，直接使用 `prebuilt/sheng-runtime.bin`。
+
+initrd 默认用项目内的 KSHMLZ41 格式压缩；加 `--no-compress-initrd` 可保留
+原图。菜单确认后、跳转 Linux 前，runtime 会把 initrd 解压到临时窗口。
+每个 `--wallpaper` 都会把一张 baseline JPEG 作为 manifest Blob 附上，仅供
+Atlas 菜单使用；重复该参数可存多张，每次启动随机挑一张。manifest 共 50 个
+条目，最多放 46 张壁纸（带 initrd 时 45 张），超出会直接报错。生成方式：
+
+```sh
+python3 tools/gen_atlas_wallpaper.py --src photo.jpg --out art.jpg
+```
+
+壁纸生成器需要 `numpy` 和 `Pillow`，正常打包 boot 镜像不需要。
 
 先一次性启动验证，不写分区：
 
@@ -97,6 +112,7 @@ scripts/build_runtime.sh config/sheng_defconfig out/runtime
 
 ```text
 packer/     boot 镜像解析、载荷提取、manifest 打包与校验
+tools/      initrd 压缩与可选壁纸生成器
 config/     sheng 的分区/默认项配置与 defconfig
 scripts/    构建、备份、测试启动、刷机
 vendor/     kShimC runtime 与 MultiBootKernelPatcher
@@ -114,6 +130,8 @@ tests/      纯 Python 合成镜像回归
   Android 条目以刷入后的行为为准。
 - 上次启动记录是 best-effort：PMIC 清 SDAM 时回退 Android 默认。
 - 只写 `boot_a`，不改 `super`、`userdata`、`linux`。
+- Atlas 壁纸不做缩放；JPEG 解码后大于显示 scratch 区时会跳过并回退渐变。
+  建议直接用生成器的 2400×1600 baseline 输出。
 
 ## 文档
 

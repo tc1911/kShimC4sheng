@@ -35,6 +35,26 @@
 - 有 initrd 时确认 `kshim,initrd-entry` 指向正确条目。
 - Debian 首次启动需要扩容，卡住时看串口或 `journalctl`。
 
+## Linux 不认 initrd 或解压失败
+
+- 默认把 initrd 存成 KSHMLZ41。旧版 `prebuilt/sheng-runtime.bin` 可能没有
+  解压器；解压代码只在 `CONFIG_KSHIM_INITRD_LZ4` 下编译。
+- 用 `--no-compress-initrd` 排除容器问题；原始 initrd 能启动时，再用
+  `tools/compress_initrd_lz4.py` 检查/重压。
+- 分配器必须找到空闲 RAM 窗口：原始 initrd ≤256 MiB、单 block ≤8 MiB。
+  解码失败会退回按声明的原始大小扫描。
+
+## 壁纸不显示
+
+- `--wallpaper` 只影响 Atlas 菜单，且 runtime 必须带
+  `CONFIG_KSHIM_UI_ATLAS`。
+- 用 `tools/gen_atlas_wallpaper.py` 生成 baseline JPEG；解码器不缩放，图片
+  放不进显示 scratch 区时会静默回退渐变。
+- 检查打包报告（`boot_a.img.json` 的 `wallpaper_indexes`）和 manifest 中名为
+  `wallpaper`、`wallpaper-2`……的条目。
+- 存了多张时 runtime 每次启动随机挑一张，并在调试串口打印 `wallpaper: n/N`；
+  重启后换图是正常现象。最多 46 张（带 initrd 时 45 张），超出会被打包器拒绝。
+
 ## Recovery / Fastboot 切换失败
 
 - sheng 的 SPMI 仲裁器是 v7；旧版只接受 v8/8.5。

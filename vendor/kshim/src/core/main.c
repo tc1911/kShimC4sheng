@@ -16,6 +16,10 @@
 #include <qcom_nv.h>
 #include <menu_locale.h>
 #include <qcom_reboot.h>
+#if defined(CONFIG_KSHIM_LVGL) && CONFIG_KSHIM_LVGL && \
+    defined(CONFIG_KSHIM_UI_ATLAS) && CONFIG_KSHIM_UI_ATLAS
+#include <lvgl_port.h>
+#endif
 #include <dt_handoff.h>
 #include <dt_simplefb.h>
 #include <tb323fu_ramoops.h>
@@ -238,6 +242,23 @@ static void sync_image_cache(uint64_t address, uint64_t size)
     asm volatile("dsb ish\nisb" : : : "memory");
 }
 
+static bool entry_name_is(const MANIFEST_ENTRY *entry, const char *name)
+{
+    size_t len = strlen(name);
+    return entry->name_len == len && memcmp(entry->name, name, len) == 0;
+}
+
+/* The packer names wallpapers "wallpaper", "wallpaper-2", ... so a single
+ * boot image can carry several and the runtime picks one per boot. */
+static bool entry_is_wallpaper(const MANIFEST_ENTRY *entry)
+{
+    static const char Name[] = "wallpaper";
+    size_t len = sizeof(Name) - 1U;
+    return entry->type == MF_ENTRY_TYPE_BLOB && entry->name_len >= len &&
+        memcmp(entry->name, Name, len) == 0 &&
+        (entry->name_len == len || entry->name[len] == '-');
+}
+
 static void print_entry_name(const MANIFEST_ENTRY *entry)
 {
     uint32_t remaining = entry->name_len;
@@ -415,6 +436,27 @@ static uint32_t select_image(const MANIFEST_VIEW *view, uint64_t fdt, uint64_t l
 #endif
     uint64_t advanced_mask = 0;
     size_t count = 0, initial = 0, selected = 0;
+#if defined(CONFIG_KSHIM_LVGL) && CONFIG_KSHIM_LVGL && \
+    defined(CONFIG_KSHIM_UI_ATLAS) && CONFIG_KSHIM_UI_ATLAS
+    uint32_t wallpaper_count = 0;
+    for (uint32_t i = 0; i + 1 < view->manifest->header.entry_count; ++i) {
+        if (entry_is_wallpaper(view->entries[i])) wallpaper_count++;
+    }
+    if (wallpaper_count != 0U) {
+        uint32_t pick = (uint32_t)(arm64_read_cntpct() % wallpaper_count);
+        uint32_t seen = 0;
+        for (uint32_t i = 0; i + 1 < view->manifest->header.entry_count; ++i) {
+            const MANIFEST_ENTRY *entry = view->entries[i];
+            if (!entry_is_wallpaper(entry)) continue;
+            if (seen++ < pick) continue;
+            kshim_lvgl_set_wallpaper(
+                (const void *)(uintptr_t)(linux_base + entry->offset),
+                (size_t)entry->size);
+            printf("wallpaper: %u/%u\n", seen, wallpaper_count);
+            break;
+        }
+    }
+#endif
     for (uint32_t i = 0; i + 1 < view->manifest->header.entry_count; ++i) {
         const MANIFEST_ENTRY *entry = view->entries[i];
         if (!(entry->flags & MF_ENTRY_FLAG_EXECUTABLE)) continue;

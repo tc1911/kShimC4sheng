@@ -2,6 +2,35 @@
 
 [English](CHANGELOG.md) | **简体中文**
 
+## 0.0.7 — 2026-12-12
+
+### 版本
+- 版本号提升到 `0.0.7`。
+
+### initrd
+- 有 initrd 时，`make-boot.sh` 默认存成 KSHMLZ41 流：32 字节头、1 MiB LZ4
+  block，并同时校验头、每个 block 和整图 CRC32。
+- runtime 在 packed payload 之后分配临时窗口解压，避开 `0xA7000000` 起的
+  16 MiB boot 区域；原始镜像上限 256 MiB、单 block 上限 8 MiB。解压失败会
+  退回按声明的原始大小扫描。
+- 打包器把 initrd 条目按 64 KiB 对齐；`--no-compress-initrd` 保留旧的原始
+  存放方式。
+
+### 壁纸
+- 新增 `--wallpaper`，把 baseline JPEG 作为名为 `wallpaper` 的 manifest Blob
+  附加；Atlas 菜单在显示 scratch 区解码成 ARGB8888，没有该条目时继续使用
+  程序化渐变。
+- `--wallpaper` 可重复：多出的图片存成 `wallpaper-2`……，runtime 每次启动
+  随机挑一张。打包器最多接受 46 张（带 initrd 时 45 张），以不超过 manifest
+  的 50 条目上限；超出时给出明确报错。
+- 新增 `tools/gen_atlas_wallpaper.py`，用于裁剪、缩放、暗角并编码
+  2400×1600 baseline JPEG。
+- UI scratch 区改为按实际 cacheability 映射，不再一律 non-cacheable。
+
+### 测试与文档
+- 增加单张/多张壁纸条目和非 JPEG 拒绝的打包器测试。
+- 补充 initrd 容器、壁纸路径和新构建参数的文档。
+
 ## 0.0.6 — 2026-11-09
 
 ### 版本

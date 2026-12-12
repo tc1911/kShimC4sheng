@@ -27,7 +27,14 @@ ianchb/sm8550-mainline               sheng 主线内核 / boot.img
 - `config/`：sheng 的 defconfig、分区与 cmdline。
 - `vendor/kshim/src/ui/menu_atlas.h`、`atlas_icons.h`、`tools/gen_atlas_icons.py`：
   Atlas 六页 UI 与图标。
+- `vendor/kshim/src/dt/initrd.c`：KSHMLZ41 解压；`tools/compress_initrd_lz4.py`：
+  无第三方依赖的编码器。
+- `vendor/kshim/src/ui/atlas_wallpaper.c`、`include/atlas_wallpaper.h`、
+  `tools/gen_atlas_wallpaper.py`：可选 Atlas 壁纸。
 - `tests/`、`windows/`、`docs/`、`docs/ui-preview/render.py`。
+
+壁纸 JPEG 由用户提供，**不随仓库分发**；把壁纸嵌入 boot 镜像再分发前，请确认
+源图片的许可证。
 
 sheng 适配补丁清单见 `patches/README.zh-CN.md` 与 `vendor/README.md`。
 
@@ -38,7 +45,7 @@ sheng 适配补丁清单见 `patches/README.zh-CN.md` 与 `vendor/README.md`。
 | `vendor/kshim/` | [sunflower2333/kShimC](https://github.com/sunflower2333/kShimC)，经 armadaos-freedom 提交 `244b7451`（2026-10-22）的 `devices/lenovo-tb323fu/boot/kshim-success-source` | GPL-3.0 |
 | `vendor/packer/` | [Project-Aloha/DualBootKernelPatcher](https://github.com/Project-Aloha/DualBootKernelPatcher)（MBKP 2.0.0.0） | GPL-3.0-or-later |
 | `vendor/packer/lib/inih/` | [benhoyt/inih](https://github.com/benhoyt/inih) | BSD-3-Clause |
-| `prebuilt/sheng-runtime.bin` | 本仓库构建，4 MiB，sha256 `4194554fbb58eb533d4d98fbeda5a1507b7b5d492d433877dbdf9f47c8d44680` | GPL-3.0 |
+| `prebuilt/sheng-runtime.bin` | 本仓库构建，4 MiB，sha256 `fd6533a91f3b9cbf55112a778df63f20a9405c52689f12c796e43b89a463c89e` | GPL-3.0 |
 | `prebuilt/windows/*.exe` | LLVM-MinGW 20261020 交叉编译 | GPL-3.0-or-later |
 
 ## 构建时拉取（不入库）

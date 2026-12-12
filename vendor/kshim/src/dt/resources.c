@@ -174,10 +174,14 @@ static int resources_init_validated(const void *f)
         resources.ui_scratch = (struct dt_range){CONFIG_KSHIM_UI_SCRATCH_BASE,
                                                  CONFIG_KSHIM_UI_SCRATCH_SIZE};
 #endif
-    if (resources.ui_scratch.size && kshim_resource_map(&resources,
-            resources.ui_scratch.base, resources.ui_scratch.size,
-            ui_scratch_type(f, resources.ui_scratch), KSHIM_MMU_READ | KSHIM_MMU_WRITE))
-        resources.ui_scratch = (struct dt_range){0};
+    resources.ui_scratch_type = KSHIM_MMU_NORMAL_NC;
+    if (resources.ui_scratch.size) {
+        resources.ui_scratch_type = ui_scratch_type(f, resources.ui_scratch);
+        if (kshim_resource_map(&resources, resources.ui_scratch.base,
+                resources.ui_scratch.size, resources.ui_scratch_type,
+                KSHIM_MMU_READ | KSHIM_MMU_WRITE))
+            resources.ui_scratch = (struct dt_range){0};
+    }
 #endif
     initialized = true;
     return 0;
